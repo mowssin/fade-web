@@ -1,0 +1,21 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {spawn,execFileSync} from 'node:child_process';import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {once} from 'node:events';import {DatabaseSync} from 'node:sqlite';import {createHash,randomBytes} from 'node:crypto';
+const hash=v=>createHash('sha256').update(v).digest('hex');
+test('SQLite: registro, sessão, CLI, equipe, reset e revogação',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'fade-test-')),path=join(dir,'test.sqlite');const env={...process.env,DB_PROVIDER:'sqlite',SQLITE_PATH:path,FADE_PORT:'0',FADE_HOST:'127.0.0.1',FADE_API_ONLY:'1',FADE_SECURE_COOKIE:'0',SMTP_HOST:'',SMTP_FROM:'',FADE_ORIGIN:''};
+ const child=spawn(process.execPath,['server/index.mjs'],{env,stdio:['ignore','pipe','pipe']});let stderr='';child.stderr.on('data',x=>stderr+=x);let base;
+ try{
+  base=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Timeout: '+stderr)),10000);child.stdout.on('data',x=>{const m=String(x).match(/porta (\d+)/);if(m){clearTimeout(timer);resolve('http://127.0.0.1:'+m[1]);}});child.once('exit',()=>{clearTimeout(timer);reject(Error(stderr));});});
+  const request=async(url,data,cookie)=>{const r=await fetch(base+url,{method:data?'POST':'GET',headers:{...(data?{'Content-Type':'application/json'}:{}),...(cookie?{cookie}:{})},body:data?JSON.stringify(data):undefined});return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0],header:r.headers.get('set-cookie')};};
+  const register={nickname:'TestNick',email:'test@example.com',password:'password-123',confirmPassword:'password-123',role:'admin'};
+  const a=await request('/api/auth/register',register);assert.equal(a.status,201);assert.equal(a.body.user.role,'membro');assert.match(a.header,/HttpOnly/);assert.match(a.header,/Max-Age=2592000/);
+  assert.equal((await request('/api/auth/register',{...register,nickname:'testnick'})).status,409);
+  assert.equal((await request('/api/auth/me',null,a.cookie)).body.user.nickname,'TestNick');assert.equal((await request('/api/auth/me')).body.user,null);
+  execFileSync(process.execPath,['scripts/role.mjs','admin','testnick'],{env});assert.equal((await request('/api/auth/me',null,a.cookie)).body.user.role,'admin');assert.deepEqual((await request('/api/team')).body.team,[{nickname:'TestNick',role:'admin'}]);
+  const b=await request('/api/auth/login',{identifier:'TEST@example.com',password:register.password});assert.equal(b.status,200);assert.notEqual(b.cookie,a.cookie);
+  assert.equal((await request('/api/auth/forgot',{identifier:'TestNick'})).status,503);
+  // Seed a reset record directly to exercise the API without sending real mail.
+  const raw=new DatabaseSync(path),token=randomBytes(32).toString('hex'),tokenHash=hash(token),key='user:'+a.body.user.id;const u=JSON.parse(raw.prepare('SELECT payload FROM fade_auth WHERE k=?').get(key).payload);u.resetHash=tokenHash;raw.prepare('UPDATE fade_auth SET payload=? WHERE k=?').run(JSON.stringify(u),key);raw.prepare('INSERT INTO fade_auth(k,payload) VALUES (?,?)').run('reset:'+tokenHash,JSON.stringify({userId:u.id,expires:Date.now()+60000}));raw.close();
+  const reset={token,password:'new-password-456',confirmPassword:'new-password-456'};assert.equal((await request('/api/auth/reset',reset)).status,200);assert.equal((await request('/api/auth/reset',reset)).status,400);assert.equal((await request('/api/auth/me',null,a.cookie)).body.user,null);assert.equal((await request('/api/auth/me',null,b.cookie)).body.user,null);assert.equal((await request('/api/auth/login',{identifier:'TestNick',password:register.password})).status,401);
+  const c=await request('/api/auth/login',{identifier:'TestNick',password:reset.password});assert.equal(c.body.user.role,'admin');execFileSync(process.execPath,['scripts/role.mjs','membro','TestNick'],{env});assert.equal((await request('/api/team')).body.team.length,0);assert.equal((await request('/api/auth/me',null,c.cookie)).body.user.role,'membro');assert.equal((await request('/api/auth/logout',{},c.cookie)).status,200);assert.equal((await request('/api/auth/me',null,c.cookie)).body.user,null);
+ }finally{if(child.exitCode===null){child.kill();await once(child,'exit');}rmSync(dir,{recursive:true,force:true});}
+});
