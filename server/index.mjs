@@ -7,6 +7,8 @@ import {config,root} from './config.mjs';
 import {openDatabase,keys,hash} from './db.mjs';
 import {publicUser,profileUser,roleOf,roles} from './roles.mjs';
 import {community,settings,banned} from './community.mjs';
+import brand from './brand.mjs';
+import {createOrder,confirmOrder,getOrder,handleWebhook,paymentConfigResponse} from './checkout.mjs';
 import {mailConfigured,sendReset} from './mail.mjs';
 const dist=resolve(root,'dist'), db=await openDatabase();
 const secure=config.FADE_SECURE_COOKIE==='1',scrypt=promisify(scryptCb),ttl=30*86400000;
@@ -22,6 +24,8 @@ async function session(tx,req,user){const token=randomBytes(32).toString('hex');
 async function currentUser(tx,req){const token=cookie(req);if(!token)return null;const key=keys.session(hash(token));const sess=await tx.get(key);if(!sess)return null;const u=await tx.get(keys.user(sess.userId));if(!u||banned(u)||sess.expires<=Date.now()||sess.version!==version(u)){tx.del(key);return null;}if(!u.lastSeen||u.lastSeen<Date.now()-30000){u.lastSeen=Date.now();tx.put(keys.user(u.id),u);}return u;}
 const attempts=new Map();function limited(req,kind='auth',max=30){const now=Date.now(),key=kind+':'+(req.socket.remoteAddress||'unknown');for(const [k,v] of attempts)if(v.until<now)attempts.delete(k);const r=attempts.get(key)||{count:0,until:now+15*60000};r.count++;attempts.set(key,r);return r.count>max;}
 async function body(req){if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))throw fail(415,'Formato inválido.');let size=0,chunks=[];for await(const c of req){size+=c.length;if(size>65536)throw fail(413,'Solicitação muito grande.');chunks.push(c);}try{const o=JSON.parse(Buffer.concat(chunks).toString());if(!o||typeof o!=='object'||Array.isArray(o))throw Error();return o;}catch{throw fail(400,'Dados inválidos.');}}
+function originOk(req){const origin=req.headers.origin;if(origin){let allowed=false;try{allowed=config.FADE_ORIGIN?origin===config.FADE_ORIGIN:new URL(origin).host===req.headers.host;}catch{}if(!allowed)return false;}return req.headers['sec-fetch-site']!=='cross-site';}
+async function rawBody(req,max=262144){let size=0;const chunks=[];for await(const c of req){size+=c.length;if(size>max)throw fail(413,'Solicitação muito grande.');chunks.push(c);}return Buffer.concat(chunks).toString('utf8');}
 async function lookup(tx,identifier){const id=await tx.get(identifier.includes('@')?keys.email(identifier):keys.nick(identifier));return id?tx.get(keys.user(id)):null;}
 function checkPassword(password,confirmation){if(password.length<8||password.length>128)throw fail(400,'A senha deve ter entre 8 e 128 caracteres.');if(password!==confirmation)throw fail(400,'As senhas não coincidem.');}
 async function passwordFields(password){const salt=randomBytes(16).toString('hex');return {salt,digest:(await scrypt(password,salt,64)).toString('hex')};}
@@ -36,8 +40,23 @@ async function readProfile(tx,req,nick){
  return {profile:profileUser(target),messages,total:all.length};
 }
 async function api(req,res,path){
+ const webhookMatch=path.match(/^\/api\/payments\/webhook\/([a-z0-9_-]+)$/);
+ if(webhookMatch){if(req.method!=='POST')return error(res,405,'Método não permitido.');const raw=await rawBody(req);return json(res,200,await handleWebhook(db,webhookMatch[1],{headers:req.headers,rawBody:raw,query:new URL(req.url,'http://localhost').searchParams}));}
+ if(path==='/api/checkout/config'&&req.method==='GET')return json(res,200,paymentConfigResponse());
+ if(path==='/api/checkout/order'&&req.method==='POST'){
+  if(!originOk(req))return error(res,403,'Origem não autorizada.');
+  if(limited(req,'checkout',30))return error(res,429,'Muitas tentativas. Tente novamente mais tarde.');
+  const d=await body(req);return json(res,201,await createOrder(db,d));
+ }
+ const orderMatch=path.match(/^\/api\/checkout\/order\/([a-f0-9-]{36})(?:\/(confirm))?$/);
+ if(orderMatch){
+  if((orderMatch[2]&&req.method!=='POST')||(!orderMatch[2]&&req.method!=='GET'))return error(res,405,'Método não permitido.');
+  if(req.method==='POST'&&!originOk(req))return error(res,403,'Origem não autorizada.');
+  if(limited(req,'checkout-status',300))return error(res,429,'Muitas tentativas. Tente novamente mais tarde.');
+  return json(res,200,orderMatch[2]?await confirmOrder(db,orderMatch[1]):await getOrder(db,orderMatch[1]));
+ }
  if(/^\/api\/(site|forum|admin|mod)\//.test(path)){
-  if(req.method==='POST'){const origin=req.headers.origin;let allowed=!origin;try{if(origin)allowed=config.FADE_ORIGIN?origin===config.FADE_ORIGIN:new URL(origin).host===req.headers.host;}catch{}if(!allowed||req.headers['sec-fetch-site']==='cross-site')return error(res,403,'Origem não autorizada.');}
+  if(req.method==='POST'){if(!originOk(req))return error(res,403,'Origem não autorizada.');}
   const data=req.method==='POST'?await body(req):{};
   return json(res,200,await db.transaction(async tx=>community(tx,await currentUser(tx,req),path,req.method,data)));
  }
@@ -80,9 +99,9 @@ async function api(req,res,path){
   if(!mailConfigured())return error(res,503,'A recuperação por e-mail ainda não está configurada. Entre em contato com a equipe.');
   const identifier=str(d.identifier).trim().toLowerCase();if(!identifier||identifier.length>254)return error(res,400,'Informe o nickname ou e-mail.');
   const token=randomBytes(32).toString('hex'),tokenHash=hash(token);
-  const recipient=await db.transaction(async tx=>{const u=await lookup(tx,identifier);if(!u||u.resetRequestedAt>Date.now()-60000)return null;if(u.resetHash)tx.del(keys.reset(u.resetHash));u.resetHash=tokenHash;u.resetRequestedAt=Date.now();tx.put(keys.user(u.id),u);tx.put(keys.reset(tokenHash),{userId:u.id,expires:Date.now()+30*60000});return u.email;});
+  const recipient=await db.transaction(async tx=>{const u=await lookup(tx,identifier);if(!u||u.resetRequestedAt>Date.now()-60000)return null;if(u.resetHash)tx.del(keys.reset(u.resetHash));u.resetHash=tokenHash;u.resetRequestedAt=Date.now();tx.put(keys.user(u.id),u);tx.put(keys.reset(tokenHash),{userId:u.id,expires:Date.now()+30*60000});return {email:u.email,brandName:(await settings(tx)).brandName};});
   // Identical public response for known and unknown accounts; never log the token.
-  if(recipient)try{await sendReset(recipient,token);}catch{console.error('Não foi possível enviar e-mail de recuperação. Verifique a configuração SMTP.');}
+  if(recipient)try{await sendReset(recipient.email,token,recipient.brandName);}catch{console.error('Não foi possível enviar e-mail de recuperação. Verifique a configuração SMTP.');}
   return json(res,200,{user:null,message:'Se a conta existir, você receberá as instruções por e-mail.'});
  }
  if(path.endsWith('/reset')){
@@ -103,4 +122,4 @@ const server=createServer(async(req,res)=>{res.setHeader('X-Content-Type-Options
  let exists=false;try{exists=statSync(target).isFile();}catch{}if(!exists){if(extname(path)||path.startsWith('/assets/'))return error(res,404,'Arquivo não encontrado.');target=resolve(dist,'index.html');}
  if(!statSync(target).isFile())return error(res,404,'Não encontrado.');res.writeHead(200,{'Content-Type':mime[extname(target)]||'application/octet-stream','Cache-Control':target.endsWith('index.html')?'no-cache':'public, max-age=3600'});if(req.method==='HEAD')return res.end();createReadStream(target).pipe(res);
  }catch(e){if(!res.headersSent)error(res,e.status||500,e.status?e.message:'Erro interno do servidor.');else res.end();if(!e.status)console.error(e);}});
-server.listen(Number(process.env.FADE_PORT||3000),process.env.FADE_HOST||'127.0.0.1',()=>console.log(`FADE API disponível na porta ${server.address().port}`));
+server.listen(Number(process.env.FADE_PORT||3000),process.env.FADE_HOST||'127.0.0.1',()=>console.log(`${brand.name} API disponível na porta ${server.address().port}`));

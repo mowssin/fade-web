@@ -1,7 +1,9 @@
 {
-  "name": "fade-website",
-  "version": "6.0.0",
+  "name": "minecraft-network-website",
+  "version": "6.1.0",
   "private": true,
+  "description": "Site, loja e fórum white-label para networks de Minecraft, com checkout PIX e cartão (Mercado Pago, Efí, PayPal, Stripe, Asaas e PIX manual).",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.mjs",
@@ -15,7 +17,8 @@
     "test:auth": "node --test tests/auth.test.mjs",
     "test:profile": "node --test tests/profile.test.mjs",
     "test": "node --test tests/*.test.mjs",
-    "test:community": "node --test tests/community.test.mjs"
+    "test:community": "node --test tests/community.test.mjs",
+    "test:checkout": "node --test tests/checkout.test.mjs"
   },
   "dependencies": {
     "react": "^19.1.0",

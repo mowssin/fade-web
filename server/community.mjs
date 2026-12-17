@@ -1,14 +1,15 @@
 import {randomUUID} from 'node:crypto';
 import {keys} from './db.mjs';
-import {roles,roleOf,profileUser} from './roles.mjs';
-export const isModerator=u=>!!u&&roles.indexOf(roleOf(u))<=2;
+import {roles,roleOf,profileUser,isModeratorRole} from './roles.mjs';
+import brand from './brand.mjs';
+export const isModerator=u=>!!u&&isModeratorRole(roleOf(u));
 export const isAdmin=u=>!!u&&roleOf(u)==='admin';
 export const banned=u=>!!u?.ban&&(u.ban.until===null||u.ban.until>Date.now());
 const fail=(status,message)=>Object.assign(Error(message),{status});
 const text=(v,max,min=0)=>{if(typeof v!=='string'||v.trim().length<min||v.trim().length>max)throw fail(400,`Texto deve ter entre ${min} e ${max} caracteres.`);return v.trim();};
 const now=()=>new Date().toISOString();
 const defaults=[['anuncios','Anúncios','Novidades e atualizações do servidor','Comunidade','admin'],['discussoes','Discussões Gerais','Converse com a comunidade sobre assuntos diversos!','Comunidade'],['suporte','Suporte','Precisa de ajuda? Pergunte aqui!','Funcionais'],['bugs','Bugs','Reporte erros encontrados no servidor!','Funcionais'],['sugestoes','Sugestões','Compartilhe suas ideias para melhorar o servidor.','Funcionais'],['denuncias','Denúncias','Denuncie possíveis infratores do servidor.','Funcionais','member',true],['revisoes','Revisões','Solicite uma revisão de punição.','Funcionais','member',true],['aplicacoes-equipe','Aplicações Equipe','Candidate-se à equipe de moderação!','Aplicações','member',true],['aplicacoes-criadores','Aplicação Criadores','Candidate-se à equipe de parceiros!','Aplicações','member',true]].map(([id,name,description,group,write='member',privateTopic=false])=>({id,name,description,group,write,privateTopic,parentId:''}));
-const defaultSettings={discord:'',twitter:'',contact:'',serverIp:'',headline:'Estamos no recomeço de tudo...',forumEnabled:true,registrationEnabled:true};
+const defaultSettings={brandName:brand.name,discord:'',twitter:'',contact:'',serverIp:'',headline:brand.tagline,forumEnabled:true,registrationEnabled:true};
 export async function settings(tx){return {...defaultSettings,...await tx.get('site:settings')};}
 const categories=async tx=>(await tx.get('site:categories'))??defaults;
 const topicKey=id=>`topic:${id}`;
@@ -30,7 +31,14 @@ export async function community(tx,u,path,method,d){
  if(banned(u))throw fail(403,'Sua conta está suspensa.');
  const post=method==='POST';if(!post&&method!=='GET')throw fail(405,'Método inválido.');
  if(path.startsWith('/api/admin/')){requireAdmin(u);
-  if(path==='/api/admin/settings'&&post){const s={discord:url(d.discord),twitter:url(d.twitter),contact:text(d.contact,254),serverIp:text(d.serverIp,100),headline:text(d.headline,140,1),forumEnabled:d.forumEnabled===true,registrationEnabled:d.registrationEnabled===true};if(s.contact&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.contact))throw fail(400,'E-mail inválido.');tx.put('site:settings',s);audit(tx,u,'Configurações do site','FADE');return s;}
+  if(path==='/api/admin/settings'&&post){const brandName=text(typeof d.brandName==='string'&&d.brandName.trim()?d.brandName:brand.name,40,1);if(/[\u0000-\u001f\u007f<>]/.test(brandName))throw fail(400,'Nome do site inválido.');const s={brandName,discord:url(d.discord),twitter:url(d.twitter),contact:text(d.contact,254),serverIp:text(d.serverIp,100),headline:text(d.headline,140,1),forumEnabled:d.forumEnabled===true,registrationEnabled:d.registrationEnabled===true};if(s.contact&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.contact))throw fail(400,'E-mail inválido.');tx.put('site:settings',s);audit(tx,u,'Configurações do site',s.brandName);return s;}
+  if(path==='/api/admin/orders'){
+   if(!post)return {orders:(await tx.list('order:')).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))).slice(0,200).map(o=>({id:o.id,status:o.status,provider:o.provider,amountCents:o.amountCents,currency:o.currency,items:o.items||[],customer:o.customer||null,createdAt:o.createdAt,updatedAt:o.updatedAt,paidAt:o.paidAt||null}))};
+   if(!idValid(d.id))throw fail(400,'Pedido inválido.');const key=`order:${d.id}`,o=await tx.get(key);if(!o)throw fail(404,'Pedido não encontrado.');
+   if(d.action==='confirm'){if(o.status==='cancelled')throw fail(409,'Pedido cancelado não pode ser confirmado.');if(o.status!=='paid'){o.status='paid';o.paidAt=now();o.updatedAt=now();o.confirmedBy=u.nickname;tx.put(key,o);}audit(tx,u,'Confirmar pedido',o.id,o.customer?.nickname||'');return {ok:true,status:o.status};}
+   if(d.action==='cancel'){if(o.status==='paid')throw fail(409,'Pedido já foi pago.');if(o.status!=='cancelled'){o.status='cancelled';o.updatedAt=now();tx.put(key,o);}audit(tx,u,'Cancelar pedido',o.id,o.customer?.nickname||'');return {ok:true,status:o.status};}
+   throw fail(400,'Ação inválida.');
+  }
   if(path==='/api/admin/categories'){
    const list=await categories(tx);if(!post)return {categories:list};
    const action=d.action;const id=text(d.id,48,1);if(!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id))throw fail(400,'Identificador inválido.');

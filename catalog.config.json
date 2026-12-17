@@ -1,0 +1,16 @@
+{
+  "products": [
+    { "id": "rank-early", "category": "ranks", "name": "Early", "priceCents": 3999, "tone": "#234bc4", "dark": "#112774", "duration": "Permanente", "benefits": ["Tudo do Chaos", "Tag Early exclusiva no chat", "Nick na cor do cargo", "Criar clans", "Prioridade na fila"] },
+    { "id": "rank-blade", "category": "ranks", "name": "Blade", "priceCents": 2499, "tone": "#ed8900", "dark": "#a85000", "duration": "Permanente", "benefits": ["Tudo do VIP", "Tag Blade no chat", "Nick na cor do cargo", "Criar clans", "Voar no Lobby", "Skin customizada"] },
+    { "id": "rank-vip", "category": "ranks", "name": "VIP", "priceCents": 1499, "tone": "#41bc2c", "dark": "#236f0c", "duration": "Permanente", "benefits": ["Tag VIP no chat", "Nick na cor do cargo", "Criar clans"] },
+    { "id": "chaos-1", "category": "chaos", "name": "Chaos — 1 mês", "priceCents": 1499, "tone": "#ce04ce", "dark": "#92009a", "duration": "1 mês", "benefits": ["Tudo do Blade", "Tag Chaos no chat", "Cosméticos e medalhas exclusivos", "Acesso a todos os kits", "Criar salas e eventos", "Cores do Menu Chaos por tempo de assinatura"] },
+    { "id": "chaos-3", "category": "chaos", "name": "Chaos — 3 meses", "priceCents": 3499, "tone": "#ce04ce", "dark": "#92009a", "duration": "3 meses", "oldPriceCents": 4497, "benefits": ["Tudo do Blade", "Tag Chaos no chat", "Cosméticos e medalhas exclusivos", "Acesso a todos os kits", "Criar salas e eventos", "Cores do Menu Chaos por tempo de assinatura"] },
+    { "id": "chaos-6", "category": "chaos", "name": "Chaos — 6 meses", "priceCents": 5999, "tone": "#ce04ce", "dark": "#92009a", "duration": "6 meses", "oldPriceCents": 8994, "benefits": ["Tudo do Blade", "Tag Chaos no chat", "Cosméticos e medalhas exclusivos", "Acesso a todos os kits", "Criar salas e eventos", "Cores do Menu Chaos por tempo de assinatura"] },
+    { "id": "chaos-12", "category": "chaos", "name": "Chaos — 12 meses", "priceCents": 9999, "tone": "#ce04ce", "dark": "#92009a", "duration": "12 meses", "oldPriceCents": 17988, "benefits": ["Tudo do Blade", "Tag Chaos no chat", "Cosméticos e medalhas exclusivos", "Acesso a todos os kits", "Criar salas e eventos", "Cores do Menu Chaos por tempo de assinatura"] },
+    { "id": "tag-emerald", "category": "tags", "name": "Emerald", "priceCents": 1499, "tone": "#23bd39", "dark": "#11651e" },
+    { "id": "tag-sapphire", "category": "tags", "name": "Sapphire", "priceCents": 1999, "tone": "#3a4fe1", "dark": "#1b239c" },
+    { "id": "tag-diamond", "category": "tags", "name": "Diamond", "priceCents": 1999, "tone": "#44d9d9", "dark": "#148b92" },
+    { "id": "tag-ruby", "category": "tags", "name": "Ruby", "priceCents": 2499, "tone": "#e82727", "dark": "#980b0b" },
+    { "id": "tag-amethyst", "category": "tags", "name": "Amethyst", "priceCents": 2999, "tone": "#9349e1", "dark": "#542497" }
+  ]
+}
